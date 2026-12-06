@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>운석 피하기</title>
+<style>
+  body { margin: 0; background: #0b0f1e; color: #e8ecff; font-family: sans-serif; text-align: center; user-select: none; }
+  h1 { margin: 12px 0 4px; font-size: 24px; }
+  #hud { font-size: 16px; margin-bottom: 8px; }
+  canvas { background: radial-gradient(#1a2245, #070a16); border: 2px solid #2d3a70; border-radius: 10px;
+           width: min(480px, calc(100vw - 32px)); touch-action: none; }
+  p { color: #8b95c9; font-size: 14px; }
+</style>
+</head>
+<body>
+  <h1>☄️ 운석 피하기</h1>
+  <div id="hud">점수 <b id="score">0</b> · 최고 <b id="best">0</b></div>
+  <canvas id="c" width="480" height="640"></canvas>
+  <p>← → 또는 A / D 로 이동 · 스페이스로 시작 · 모바일은 화면 터치</p>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+let best = 0;
+try { best = +localStorage.getItem('meteorBest') || 0; } catch (e) {}
+bestEl.textContent = best;
+
+let ship, rocks, stars, sparks, score, speed, spawnT, state = 'ready', keys = {};
+const stars0 = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + .5 }));
+
+function reset() {
+  ship = { x: W / 2, y: H - 70, w: 34, h: 40, vx: 0 };
+  rocks = []; sparks = []; score = 0; speed = 3; spawnT = 0;
+}
+reset();
+
+addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.code === 'Space') { e.preventDefault(); if (state !== 'play') { reset(); state = 'play'; } }
+});
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// 터치/마우스: 누른 쪽으로 이동, 게임 시작
+let touchX = null;
+function pointer(e) {
+  const r = cv.getBoundingClientRect();
+  touchX = (e.clientX - r.left) * (W / r.width);
+}
+cv.addEventListener('pointerdown', e => { pointer(e); if (state !== 'play') { reset(); state = 'play'; } });
+cv.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') pointer(e); });
+addEventListener('pointerup', () => touchX = null);
+
+function update() {
+  stars0.forEach(s => { s.y += s.s * (state === 'play' ? speed / 2 : .5); if (s.y > H) { s.y = 0; s.x = Math.random() * W; } });
+  sparks.forEach(p => { p.x += p.vx; p.y += p.vy; p.life--; });
+  sparks = sparks.filter(p => p.life > 0);
+  if (state !== 'play') return;
+
+  // 이동
+  let dir = 0;
+  if (keys['arrowleft'] || keys['a']) dir -= 1;
+  if (keys['arrowright'] || keys['d']) dir += 1;
+  if (touchX !== null) dir = Math.abs(touchX - ship.x) < 8 ? 0 : Math.sign(touchX - ship.x);
+  ship.vx += dir * 1.2;
+  ship.vx *= .82;
+  ship.x = Math.max(ship.w / 2, Math.min(W - ship.w / 2, ship.x + ship.vx));
+
+  // 운석 생성 (점점 빨라지고 많아짐)
+  score++;
+  speed = 3 + score / 600;
+  if (--spawnT <= 0) {
+    const r = 12 + Math.random() * 22;
+    rocks.push({ x: Math.random() * W, y: -r, r, vy: speed * (0.7 + Math.random() * .6), vx: (Math.random() - .5) * 1.5, rot: 0 });
+    spawnT = Math.max(8, 32 - score / 120);
+  }
+  rocks.forEach(k => { k.y += k.vy; k.x += k.vx; k.rot += .03; });
+  rocks = rocks.filter(k => k.y < H + 50);
+
+  // 충돌 (원 vs 원 근사)
+  for (const k of rocks) {
+    if (Math.hypot(k.x - ship.x, k.y - ship.y) < k.r + 14) { crash(); break; }
+  }
+  scoreEl.textContent = Math.floor(score / 10);
+}
+
+function crash() {
+  state = 'over';
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2, v = Math.random() * 5 + 1;
+    sparks.push({ x: ship.x, y: ship.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 40 + Math.random() * 20 });
+  }
+  const s = Math.floor(score / 10);
+  if (s > best) { best = s; bestEl.textContent = best; try { localStorage.setItem('meteorBest', best); } catch (e) {} }
+}
+
+function drawShip() {
+  ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.vx * .04);
+  // 불꽃
+  ctx.fillStyle = `hsl(${30 + Math.random() * 20},100%,60%)`;
+  ctx.beginPath(); ctx.moveTo(-7, 16); ctx.lineTo(0, 22 + Math.random() * 12); ctx.lineTo(7, 16); ctx.fill();
+  // 기체
+  ctx.fillStyle = '#5ee1ff';
+  ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(17, 16); ctx.lineTo(0, 9); ctx.lineTo(-17, 16); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -3, 4, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#fff';
+  stars0.forEach(s => { ctx.globalAlpha = s.s / 2.5; ctx.fillRect(s.x, s.y, s.s, s.s); });
+  ctx.globalAlpha = 1;
+
+  rocks.forEach(k => {
+    ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.rot);
+    ctx.fillStyle = '#8a6a55'; ctx.strokeStyle = '#ff8a4c'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, rr = k.r * (i % 2 ? .85 : 1); ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  });
+
+  sparks.forEach(p => { ctx.globalAlpha = p.life / 60; ctx.fillStyle = '#ffb347'; ctx.fillRect(p.x, p.y, 3, 3); });
+  ctx.globalAlpha = 1;
+
+  if (state !== 'over') drawShip();
+
+  ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+  if (state === 'ready') {
+    ctx.font = 'bold 30px sans-serif'; ctx.fillText('운석을 피해 살아남아라!', W / 2, H / 2 - 20);
+    ctx.font = '18px sans-serif'; ctx.fillText('스페이스 / 화면 터치로 시작', W / 2, H / 2 + 20);
+  } else if (state === 'over') {
+    ctx.font = 'bold 40px sans-serif'; ctx.fillText('GAME OVER', W / 2, H / 2 - 30);
+    ctx.font = '22px sans-serif'; ctx.fillText('점수 ' + Math.floor(score / 10), W / 2, H / 2 + 10);
+    ctx.font = '16px sans-serif'; ctx.fillText('스페이스 / 터치로 다시 하기', W / 2, H / 2 + 45);
+  }
+}
+
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
